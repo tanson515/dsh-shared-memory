@@ -17,7 +17,7 @@
  */
 
 import { execFile } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -105,6 +105,81 @@ function shareMode(config) {
     // no library config yet: local mode
   }
   return { mode: 'local', server: null }
+}
+
+function send(res, req, status, value) {
+  const body = JSON.stringify(value)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(body),
+  })
+  res.end(req.method === 'HEAD' ? undefined : body)
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let raw = ''
+    req.on('data', (chunk) => {
+      raw += chunk
+      if (raw.length > 2 * 1024 * 1024) {
+        reject(new Error('request body too large'))
+        req.destroy()
+      }
+    })
+    req.on('end', () => {
+      try {
+        resolve(raw.trim() === '' ? {} : JSON.parse(raw))
+      } catch {
+        reject(new Error('invalid JSON body'))
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+/** Merge keys into the shared-memory user config (root / server / token live there). */
+function writeLibraryConfig(patch) {
+  const path = libraryConfigFile()
+  let cfg = {}
+  try {
+    cfg = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    // no config yet
+  }
+  Object.assign(cfg, patch)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, JSON.stringify(cfg, null, 2) + '\n', 'utf8')
+}
+
+function jsonRoute(ctx, method, path, handler) {
+  const allowed = method === 'GET' ? ['GET', 'HEAD'] : [method]
+  return ctx.effect(
+    () =>
+      ctx.webServer.register({
+        kind: 'exact',
+        path,
+        async handler(req, res) {
+          if (!allowed.includes(req.method)) {
+            res.writeHead(405, { allow: allowed.join(', ') })
+            res.end()
+            return
+          }
+          try {
+            send(res, req, 200, await handler(req))
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            try {
+              ctx.logger.warn(new Error(`dsh-shared-memory: ${path} failed: ${message}`))
+            } catch {
+              // logging must never break the response
+            }
+            send(res, req, 400, { error: 'request-failed', message })
+          }
+        },
+      }),
+    `dsh-shared-memory: ${method} ${path}`,
+  )
 }
 
 async function getState(config) {
@@ -253,39 +328,76 @@ export function apply(ctx, config = {}) {
     'dsh-shared-memory: prompt section',
   )
 
-  ctx.effect(
-    () =>
-      ctx.webServer.register({
-        kind: 'exact',
-        path: '/dsh-kb/state',
-        async handler(req, res) {
-          if (req.method !== 'GET' && req.method !== 'HEAD') {
-            res.writeHead(405, { allow: 'GET, HEAD' })
-            res.end()
-            return
-          }
-          const send = (status, value) => {
-            const body = JSON.stringify(value)
-            res.writeHead(status, {
-              'content-type': 'application/json; charset=utf-8',
-              'cache-control': 'no-store',
-              'content-length': Buffer.byteLength(body),
-            })
-            res.end(req.method === 'HEAD' ? undefined : body)
-          }
-          try {
-            send(200, await getState(config))
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error)
-            try {
-              ctx.logger.warn(new Error(`dsh-shared-memory: state failed: ${message}`))
-            } catch {
-              // logging must never break the response
-            }
-            send(503, { error: 'state-unavailable', message })
-          }
-        },
-      }),
-    'dsh-shared-memory: GET /dsh-kb/state',
-  )
+  jsonRoute(ctx, 'GET', '/dsh-kb/state', async () => await getState(config))
+
+  jsonRoute(ctx, 'GET', '/dsh-kb/list', async (req) => {
+    const query = new URL(req.url, 'http://dsh.local').searchParams
+    const cli = ['search', '--json', '--limit', String(clampLimit(Number(query.get('limit') || 500)))]
+    if (query.get('project')) cli.push('--project', query.get('project'))
+    if (query.get('type')) cli.push('--type', query.get('type'))
+    if (query.get('text')) cli.push('--text', query.get('text'))
+    if (query.get('key')) cli.push('--key', query.get('key'))
+    if (query.get('archived') === '1') cli.push('--include-archived')
+    return await runKbJson(config, cli)
+  })
+
+  jsonRoute(ctx, 'GET', '/dsh-kb/entry', async (req) => {
+    const query = new URL(req.url, 'http://dsh.local').searchParams
+    const id = query.get('id')
+    const key = query.get('key')
+    if (!id && !key) throw new Error('id or key required')
+    const cli = ['get']
+    if (id) cli.push('--id', id)
+    else cli.push('--key', key)
+    const { stdout, stderr } = await runKb(config, cli)
+    return { id, key, text: stdout.trim(), warning: stderr.trim() || null }
+  })
+
+  jsonRoute(ctx, 'POST', '/dsh-kb/config', async (req) => {
+    const body = await readJson(req)
+    const root = typeof body.root === 'string' ? body.root.trim() : ''
+    if (root === '') {
+      // 清空显式 root → 回到 kb.py 默认库（或已连接的团队库）
+      const path = libraryConfigFile()
+      let cfg = {}
+      try {
+        cfg = JSON.parse(readFileSync(path, 'utf8'))
+      } catch {
+        // no config
+      }
+      delete cfg.root
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, JSON.stringify(cfg, null, 2) + '\n', 'utf8')
+      return { root: null, cleared: true }
+    }
+    const stats = await runKbJson({ ...config, root }, ['stats'])
+    writeLibraryConfig({ root })
+    return { root: stats.root ?? root, stats }
+  })
+
+  jsonRoute(ctx, 'POST', '/dsh-kb/connect', async (req) => {
+    const body = await readJson(req)
+    const server = typeof body.server === 'string' ? body.server.trim() : ''
+    const token = typeof body.token === 'string' ? body.token.trim() : ''
+    if (server === '' || token === '') throw new Error('server and token required')
+    const cli = ['connect', '--server', server, '--token', token]
+    if (typeof body.readToken === 'string' && body.readToken.trim() !== '') {
+      cli.push('--read-token', body.readToken.trim())
+    }
+    const { stdout } = await runKb(config, cli)
+    return JSON.parse(stdout)
+  })
+
+  jsonRoute(ctx, 'POST', '/dsh-kb/disconnect', async () => {
+    const { stdout } = await runKb(config, ['disconnect'])
+    return JSON.parse(stdout)
+  })
+
+  jsonRoute(ctx, 'POST', '/dsh-kb/export', async (req) => {
+    const body = await readJson(req)
+    const out = typeof body.out === 'string' && body.out.trim() !== ''
+      ? body.out.trim()
+      : join(tmpdir(), 'dsh-kb-export-' + Date.now())
+    return await runKbJson(config, ['export', '--out', out])
+  })
 }

@@ -1,6 +1,6 @@
 {
   "name": "dsh-shared-memory",
-  "version": "1.0.1",
+  "version": "1.2.0",
   "description": "Cross-agent experience library for DeepSeek Harness: one shared kb.py store for multiple agents on the same machine, or a remote team server over HTTP, read and written through kb_search / kb_get / kb_upsert tools.",
   "type": "module",
   "license": "MIT",

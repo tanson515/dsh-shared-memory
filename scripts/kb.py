@@ -1081,6 +1081,87 @@ def cmd_index(args) -> None:
     print(json.dumps({"entries": len(index["entries"]), "keys": len(index["keys"])}, ensure_ascii=False))
 
 
+def _safe_name(name: str) -> str:
+    return "".join(ch if ch not in '\\/:*?"<>|' else "_" for ch in name) or "untitled"
+
+
+def cmd_export(args) -> None:
+    """导出为标准 wiki 目录：README.md + index.md + projects/ + entries/。"""
+    p = layout(resolve_root(args.root))
+    index = load_index(p)
+    out = Path(args.out).expanduser().resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    entries_dir = out / "entries"
+    projects_dir = out / "projects"
+    entries_dir.mkdir(exist_ok=True)
+    projects_dir.mkdir(exist_ok=True)
+
+    rows = []
+    for eid, e in index["entries"].items():
+        if e.get("status") != "active" and not args.include_archived:
+            continue
+        if args.project and str(e.get("project")) != args.project:
+            continue
+        path = p["root"] / e["path"]
+        if not path.exists():
+            continue
+        meta, body = split_front(read_text(path))
+        meta = dict(meta)
+        meta["id"] = eid
+        meta["status"] = e.get("status", "active")
+        write_text_atomic(entries_dir / ("%s.md" % eid), dump_front(meta) + "\n" + body.lstrip("\n"))
+        rows.append((eid, e))
+
+    by_project: Dict[str, list] = {}
+    for eid, e in rows:
+        project = str(e.get("project") or "未分类")
+        by_project.setdefault(project, []).append((eid, e))
+
+    for project, items in sorted(by_project.items()):
+        safe = _safe_name(project)
+        lines = ["# %s" % project, "", "共 %d 条经验。" % len(items), ""]
+        for eid, e in sorted(items):
+            lines.append(
+                "- [%s](../entries/%s.md) — `%s` · %s · %s"
+                % (e.get("title", eid), eid, e.get("key", ""), e.get("type", ""), e.get("verified_at", ""))
+            )
+        write_text_atomic(projects_dir / (safe + ".md"), "\n".join(lines) + "\n")
+
+    lines = ["# 共享经验库导出", "", "条目 %d 条。" % len(rows), ""]
+    for project, items in sorted(by_project.items()):
+        safe = _safe_name(project)
+        lines.append("## %s" % project)
+        lines.append("")
+        lines.append("项目页：[%s](projects/%s.md)" % (project, safe))
+        lines.append("")
+        for eid, e in sorted(items):
+            lines.append("- [%s](entries/%s.md) — `%s`" % (e.get("title", eid), eid, e.get("key", "")))
+        lines.append("")
+    write_text_atomic(out / "index.md", "\n".join(lines))
+
+    active = sum(1 for e in index["entries"].values() if e.get("status") == "active")
+    readme = "\n".join([
+        "# 共享经验库",
+        "",
+        "由 shared-memory 导出。标准 Markdown + YAML frontmatter，可直接被 Obsidian / Logseq / 任意 agent 读取。",
+        "",
+        "## 统计",
+        "",
+        "- 导出条目：%d" % len(rows),
+        "- 生效条目：%d" % active,
+        "- 项目数：%d" % len(by_project),
+        "",
+        "## 入口",
+        "",
+        "- [全库索引](index.md)",
+        "- 项目页：`projects/`",
+        "- 条目全文：`entries/`",
+        "",
+    ])
+    write_text_atomic(out / "README.md", readme)
+    print(json.dumps({"out": str(out), "entries": len(rows), "projects": len(by_project)}, ensure_ascii=False))
+
+
 # ---------------------------------------------------------------- remote
 
 def remote_request(server: str, token: str, method: str, path: str, payload=None):
@@ -1281,6 +1362,12 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("index", help="索引维护")
     s.add_argument("--rebuild", action="store_true")
     s.set_defaults(func=cmd_index)
+
+    s = sub.add_parser("export", help="导出为标准 wiki 目录（Markdown + frontmatter）")
+    s.add_argument("--out", required=True, help="导出目录")
+    s.add_argument("--project", help="只导出指定项目")
+    s.add_argument("--include-archived", action="store_true", help="同时导出 superseded 条目")
+    s.set_defaults(func=cmd_export)
 
     return parser
 
