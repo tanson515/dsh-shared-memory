@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "共享经验记忆",
+    "description": "通过工具（kb_search / kb_get / kb_upsert）检索与写入共享经验库；开工时给出提示，并提供 设置 → 记忆 状态页。"
+  }
+}

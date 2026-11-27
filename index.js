@@ -1,0 +1,271 @@
+/**
+ * dsh-shared-memory — Host half.
+ *
+ * Registers three tools that drive the bundled shared-memory `kb.py`:
+ *   kb_search  — look up active entries before starting work or after an error
+ *   kb_get     — read one full entry by id or key
+ *   kb_upsert  — write or replace an entry from a frontmatter+markdown draft
+ *
+ * Also adds a short prompt section describing when to call them, and a
+ * read-only `/dsh-kb/state` route consumed by the Settings → Memory page.
+ *
+ * Configuration (the `config` of the row inserted by cordis.patch.yml):
+ *   root    — library root; omitted lets kb.py use its own default.
+ *   python  — python executable; default `python` on Windows, `python3` elsewhere.
+ *
+ * Node builtins only; no Harness package imports.
+ */
+
+import { execFile } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export const name = 'dsh-shared-memory'
+
+export const inject = ['tools', 'systemPrompt', 'webServer']
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const KB = join(HERE, 'scripts', 'kb.py')
+const TIMEOUT_MS = 120_000
+
+function pythonBin(config) {
+  if (typeof config?.python === 'string' && config.python.trim() !== '') return config.python.trim()
+  return process.platform === 'win32' ? 'python' : 'python3'
+}
+
+function rootArgs(config) {
+  if (typeof config?.root === 'string' && config.root.trim() !== '') return ['--root', config.root.trim()]
+  return []
+}
+
+function runKb(config, args, signal) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      pythonBin(config),
+      [KB, ...rootArgs(config), ...args],
+      { timeout: TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true, signal },
+      (error, stdout, stderr) => {
+        if (error !== null) {
+          const code = typeof error.code === 'number' ? error.code : 1
+          const detail = String(stderr || error.message || '').trim().slice(0, 800)
+          reject(new Error(`shared-memory kb.py ${args[0]} failed (exit ${code}): ${detail}`))
+          return
+        }
+        resolve({ stdout, stderr })
+      },
+    )
+  })
+}
+
+async function runKbJson(config, args, signal) {
+  const { stdout } = await runKb(config, args, signal)
+  return JSON.parse(stdout)
+}
+
+function textOf(value) {
+  return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }]
+}
+
+function clampLimit(value) {
+  return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 10
+}
+
+function draftTemp(content) {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-kb-'))
+  const path = join(dir, 'draft.md')
+  writeFileSync(path, content, 'utf8')
+  return {
+    path,
+    cleanup() {
+      try {
+        rmSync(dir, { recursive: true, force: true })
+      } catch {
+        // best effort
+      }
+    },
+  }
+}
+
+async function getState(config) {
+  const stats = await runKbJson(config, ['stats'])
+  const recent = await runKbJson(config, ['search', '--json', '--limit', '5'])
+  return {
+    root: stats.root ?? null,
+    stats,
+    recent: Array.isArray(recent.entries) ? recent.entries : [],
+  }
+}
+
+export function apply(ctx, config = {}) {
+  ctx.effect(
+    () =>
+      ctx.tools.register({
+        name: 'kb_search',
+        description:
+          'Search the shared experience library before starting a task or after a command fails. Returns active entries (id, title, key, project, type, tags, summary) matching the filters; filters combine with AND, tags use OR.',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            project: { type: 'string', description: 'Project name to filter by.' },
+            text: { type: 'string', description: 'Keywords searched across title, key, tags and body.' },
+            tags: { type: 'string', description: 'Comma-separated tags; OR semantics.' },
+            key: { type: 'string', description: 'Exact topic key.' },
+            type: { type: 'string', enum: ['pitfall', 'decision', 'command'] },
+            limit: { type: 'number', description: 'Maximum rows to return (default 10, minimum 1).' },
+          },
+        },
+        output: {
+          schema: { type: 'object', additionalProperties: true },
+          render: (_args, value) => textOf(value),
+        },
+        async execute(args, exec) {
+          const cli = ['search', '--json', '--limit', String(clampLimit(args.limit))]
+          if (args.project) cli.push('--project', args.project)
+          if (args.text) cli.push('--text', args.text)
+          if (args.tags) cli.push('--tags', args.tags)
+          if (args.key) cli.push('--key', args.key)
+          if (args.type) cli.push('--type', args.type)
+          return await runKbJson(config, cli, exec.signal)
+        },
+        presentCall: () => ({ card: 'generic', title: 'Search shared experience', kind: 'search' }),
+        presentResult: () => ({ card: 'generic', title: 'Shared experience results' }),
+      }),
+    'dsh-shared-memory: kb_search',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.tools.register({
+        name: 'kb_get',
+        description:
+          'Read one full shared-experience entry by id or key. Superseded entries referenced by the entry are included with their bodies.',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            id: { type: 'string', description: 'Entry id such as exp-20261127-001.' },
+            key: { type: 'string', description: 'Exact topic key; returns the active entry for it.' },
+          },
+        },
+        output: {
+          schema: { type: 'object', additionalProperties: true },
+          render: (_args, value) => textOf(value),
+        },
+        async execute(args, exec) {
+          if (!args.id && !args.key) throw new Error('kb_get requires id or key')
+          const cli = ['get']
+          if (args.id) cli.push('--id', args.id)
+          else cli.push('--key', args.key)
+          const { stdout, stderr } = await runKb(config, cli, exec.signal)
+          return {
+            id: args.id ?? null,
+            key: args.key ?? null,
+            text: stdout.trim(),
+            warning: stderr.trim() || null,
+          }
+        },
+        presentCall: (args) => ({
+          card: 'generic',
+          title: `Read shared entry ${args.id ?? args.key}`,
+          kind: 'read',
+        }),
+        presentResult: () => ({ card: 'generic', title: 'Shared entry' }),
+      }),
+    'dsh-shared-memory: kb_get',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.tools.register({
+        name: 'kb_upsert',
+        description:
+          'Write or replace a shared-experience entry from a draft: frontmatter (title, project, type, key, tags, verified_at, verified_by) followed by a markdown body. The same project+key replaces the previous active entry (unless no_replace). Returns the new id and the replaced ids.',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            content: {
+              type: 'string',
+              description: 'Full draft text: a `---` frontmatter block, then the markdown body.',
+            },
+            dry_run: { type: 'boolean', description: 'Preview the write and report ids without changing the library.' },
+            no_replace: { type: 'boolean', description: 'Keep previous active entries of the same project+key.' },
+          },
+          required: ['content'],
+        },
+        output: {
+          schema: { type: 'object', additionalProperties: true },
+          render: (_args, value) => textOf(value),
+        },
+        async execute(args, exec) {
+          if (typeof args.content !== 'string' || args.content.trim() === '') {
+            throw new Error('kb_upsert requires non-empty content')
+          }
+          const draft = draftTemp(args.content)
+          try {
+            const cli = ['upsert', '--file', draft.path]
+            if (args.dry_run) cli.push('--dry-run')
+            if (args.no_replace) cli.push('--no-replace')
+            return await runKbJson(config, cli, exec.signal)
+          } finally {
+            draft.cleanup()
+          }
+        },
+        presentCall: () => ({ card: 'generic', title: 'Write shared experience', kind: 'edit' }),
+        presentResult: () => ({ card: 'generic', title: 'Shared experience written' }),
+      }),
+    'dsh-shared-memory: kb_upsert',
+  )
+
+  ctx.effect(
+    () => {
+      const order = ctx.systemPrompt.getSectionOrder('TOOL_SHARED_MEMORY')
+      return ctx.systemPrompt.section({
+        name: 'TOOL_SHARED_MEMORY',
+        order: Number.isFinite(order) ? order : 950,
+        text:
+          'A shared experience library is available through the tools kb_search, kb_get and kb_upsert. Before starting a task, call kb_search with the project name and relevant keywords; when a command fails, call kb_search with the error keywords and type "pitfall"; after fixing a bug or making a decision worth reusing, call kb_upsert with a complete draft. Do not paste the whole library into context; search first and read only the entries you need.',
+      })
+    },
+    'dsh-shared-memory: prompt section',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.webServer.register({
+        kind: 'exact',
+        path: '/dsh-kb/state',
+        async handler(req, res) {
+          if (req.method !== 'GET' && req.method !== 'HEAD') {
+            res.writeHead(405, { allow: 'GET, HEAD' })
+            res.end()
+            return
+          }
+          const send = (status, value) => {
+            const body = JSON.stringify(value)
+            res.writeHead(status, {
+              'content-type': 'application/json; charset=utf-8',
+              'cache-control': 'no-store',
+              'content-length': Buffer.byteLength(body),
+            })
+            res.end(req.method === 'HEAD' ? undefined : body)
+          }
+          try {
+            send(200, await getState(config))
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            try {
+              ctx.logger.warn(new Error(`dsh-shared-memory: state failed: ${message}`))
+            } catch {
+              // logging must never break the response
+            }
+            send(503, { error: 'state-unavailable', message })
+          }
+        },
+      }),
+    'dsh-shared-memory: GET /dsh-kb/state',
+  )
+}

@@ -1,0 +1,49 @@
+{
+  "name": "dsh-shared-memory",
+  "version": "1.0.0",
+  "description": "Shared experience memory for DeepSeek Harness: kb_search / kb_get / kb_upsert tools backed by the shared-memory kb.py, a start-of-work prompt hint, and a Settings → Memory status page.",
+  "type": "module",
+  "license": "MIT",
+  "author": "tanson515",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tanson515/dsh-shared-memory.git"
+  },
+  "homepage": "https://github.com/tanson515/dsh-shared-memory#readme",
+  "bugs": {
+    "url": "https://github.com/tanson515/dsh-shared-memory/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "deepseek-harness",
+    "memory",
+    "knowledge-base",
+    "shared-memory",
+    "experience"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "scripts/kb.py",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-settings"]
+    }
+  }
+}
