@@ -30,6 +30,9 @@ window.__ModuleLoader__.load({
       retry: '重试',
       rootLabel: '库根',
       rootNone: '未配置（使用 kb.py 默认库）',
+      modeLabel: '共享模式',
+      modeLocal: '本机多 agent',
+      modeRemote: '远程团队',
       active: '生效条目',
       superseded: '已归档',
       keys: '主题键',
@@ -54,6 +57,9 @@ window.__ModuleLoader__.load({
       retry: 'Retry',
       rootLabel: 'Library root',
       rootNone: 'Not configured (kb.py default)',
+      modeLabel: 'Sharing mode',
+      modeLocal: 'Local multi-agent',
+      modeRemote: 'Remote team',
       active: 'Active entries',
       superseded: 'Superseded',
       keys: 'Keys',
@@ -179,6 +185,12 @@ window.__ModuleLoader__.load({
         h('section', { className: 'dsh-kb-card', key: 'summary' },
           h('div', { className: 'dsh-kb-cardTitle' }, t('rootLabel')),
           h('div', { className: 'dsh-kb-mono' }, root ?? t('rootNone')),
+          h('div', { className: 'dsh-kb-cardMeta' },
+            t('modeLabel'), ': ',
+            state?.mode === 'remote'
+              ? t('modeRemote') + (state?.server ? ' · ' + state.server : '')
+              : t('modeLocal'),
+          ),
           stats !== null
             ? h('div', { className: 'dsh-kb-grid', style: { marginTop: '10px' } },
               h('div', { className: 'dsh-kb-tile' }, h('span', { className: 'dsh-kb-tileLabel' }, t('active')), h('span', { className: 'dsh-kb-tileValue' }, String(stats.active ?? '—'))),

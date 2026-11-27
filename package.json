@@ -1,7 +1,7 @@
 {
   "name": "dsh-shared-memory",
-  "version": "1.0.0",
-  "description": "Shared experience memory for DeepSeek Harness: kb_search / kb_get / kb_upsert tools backed by the shared-memory kb.py, a start-of-work prompt hint, and a Settings → Memory status page.",
+  "version": "1.0.1",
+  "description": "Cross-agent experience library for DeepSeek Harness: one shared kb.py store for multiple agents on the same machine, or a remote team server over HTTP, read and written through kb_search / kb_get / kb_upsert tools.",
   "type": "module",
   "license": "MIT",
   "author": "tanson515",

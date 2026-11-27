@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "共享经验记忆",
-    "description": "通过工具（kb_search / kb_get / kb_upsert）检索与写入共享经验库；开工时给出提示，并提供 设置 → 记忆 状态页。"
+    "title": "共享经验库",
+    "description": "同一台机器的多个 agent 共用一份经验库，或连接 HTTP 团队服务端让多人共享；通过 kb_search / kb_get / kb_upsert 三个工具读写，设置 → 记忆 查看状态。"
   }
 }

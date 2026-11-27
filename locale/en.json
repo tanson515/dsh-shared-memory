@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Shared experience memory",
-    "description": "Search and write a shared experience library from tools (kb_search, kb_get, kb_upsert), with a start-of-work prompt hint and a Settings → Memory status page."
+    "title": "Shared experience library",
+    "description": "One shared experience library for multiple agents on this machine, or a remote team server over HTTP; read and write it with kb_search / kb_get / kb_upsert, and check status in Settings → Memory."
   }
 }

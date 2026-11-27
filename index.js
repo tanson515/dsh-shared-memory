@@ -17,8 +17,8 @@
  */
 
 import { execFile } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -88,10 +88,30 @@ function draftTemp(content) {
   }
 }
 
+function libraryConfigFile() {
+  return process.platform === 'win32'
+    ? join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'shared-memory', 'config.json')
+    : join(homedir(), '.config', 'shared-memory', 'config.json')
+}
+
+/** local = 本机多 agent；remote = connect 过团队 HTTP 服务端。显式 root 强制本地。 */
+function shareMode(config) {
+  if (typeof config?.root === 'string' && config.root.trim() !== '') return { mode: 'local', server: null }
+  try {
+    const parsed = JSON.parse(readFileSync(libraryConfigFile(), 'utf8'))
+    const server = typeof parsed?.server === 'string' ? parsed.server.trim() : ''
+    if (server !== '') return { mode: 'remote', server }
+  } catch {
+    // no library config yet: local mode
+  }
+  return { mode: 'local', server: null }
+}
+
 async function getState(config) {
   const stats = await runKbJson(config, ['stats'])
   const recent = await runKbJson(config, ['search', '--json', '--limit', '5'])
   return {
+    ...shareMode(config),
     root: stats.root ?? null,
     stats,
     recent: Array.isArray(recent.entries) ? recent.entries : [],
