@@ -31,7 +31,8 @@ ENCODING = "utf-8"
 LOCK_TIMEOUT = 5.0
 LOCK_RETRY = 0.1
 LOCK_STALE = 60.0
-TYPES = ("pitfall", "decision", "command")
+DEFAULT_TYPES = ("pitfall", "decision", "command", "progress", "preference", "note")
+TYPES = DEFAULT_TYPES
 REQUIRED = ("title", "project", "type", "key", "verified_at", "verified_by")
 KEY_RE = re.compile(
     r"^[a-z0-9\u4e00-\u9fff][a-z0-9\u4e00-\u9fff_-]*/[a-z0-9\u4e00-\u9fff][a-z0-9\u4e00-\u9fff_-]*$"
@@ -40,6 +41,8 @@ KEY_RE = re.compile(
 TAXONOMY_HEADER = """# 主题词表
 
 ## 主题键
+
+## 类型
 """
 
 
@@ -237,12 +240,13 @@ def dump_front(meta: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def validate_meta(meta: dict) -> None:
+def validate_meta(meta: dict, types: Sequence[str] = TYPES) -> None:
     for k in REQUIRED:
         if not meta.get(k):
             die(5, "缺少必填字段: %s" % k)
-    if meta["type"] not in TYPES:
-        die(5, "type 必须是 %s, 收到 %r" % (TYPES, meta["type"]))
+    if meta["type"] not in types:
+        die(5, "type 必须是默认类型 %s 或库自定义类型（taxonomy.md 的 ## 类型 段），收到 %r"
+            % (list(types), meta["type"]))
     if not KEY_RE.match(str(meta["key"])):
         die(5, "key 格式错误: %r；只能用小写字母/数字/中文/下划线/连字符（不能大写），形如 project/topic" % meta["key"])
     if meta.get("tags") is not None and not isinstance(meta["tags"], list):
@@ -334,10 +338,115 @@ def read_taxonomy(p: Dict[str, Path]) -> List[str]:
     return keys
 
 
+VERSION = "6.3.1"
+
+
+def _insert_into_section(text: str, section: str, entry: str) -> str:
+    """把 entry 插到 `## <section>` 段末尾（下一个 `## ` 标题之前）。"""
+    lines = text.splitlines()
+    out: List[str] = []
+    in_section = False
+    inserted = False
+    for line in lines:
+        if inserted:
+            out.append(line)
+            continue
+        if line.strip().startswith("## "):
+            if in_section:
+                out.append(entry)
+                if out and out[-1] != "":
+                    out.append("")
+                inserted = True
+                in_section = False
+            out.append(line)
+            in_section = line.strip()[3:].strip() == section
+            continue
+        out.append(line)
+    if not inserted:
+        out.append("")
+        out.append("## " + section)
+        out.append(entry)
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
 def append_taxonomy(p: Dict[str, Path], key: str) -> None:
     text = read_text(p["taxonomy"]) if p["taxonomy"].exists() else TAXONOMY_HEADER
     marker = "（%s 自动新增）" % datetime.now().strftime("%Y-%m-%d")
-    write_text_atomic(p["taxonomy"], text.rstrip("\n") + "\n- %s %s\n" % (key, marker))
+    write_text_atomic(p["taxonomy"], _insert_into_section(text, "主题键", "- %s %s" % (key, marker)))
+
+
+TYPE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+
+
+def read_custom_types(p: Dict[str, Path]) -> List[str]:
+    """读 taxonomy.md 的 `## 类型` 段：`- name` 或 `- name: 描述`。
+
+    过滤非法/污染行：类型名必须匹配 TYPE_NAME_RE（不含 `/`），且不含"自动新增"标记。
+    """
+    if not p["taxonomy"].exists():
+        return []
+    names: List[str] = []
+    in_section = False
+    for line in read_text(p["taxonomy"]).splitlines():
+        s = line.strip()
+        if s.startswith("## "):
+            in_section = s[3:].strip() == "类型"
+            continue
+        if not in_section or not s.startswith("- "):
+            continue
+        token = s[2:].strip()
+        if not token or "自动新增" in token:
+            continue
+        name = token.split(":", 1)[0].strip().split()[0].strip()
+        if not name or "/" in name or not TYPE_NAME_RE.match(name):
+            continue
+        if name not in DEFAULT_TYPES and name not in names:
+            names.append(name)
+    return names
+
+
+def available_types(p: Dict[str, Path]) -> List[str]:
+    return list(DEFAULT_TYPES) + read_custom_types(p)
+
+
+def append_type(p: Dict[str, Path], name: str, desc: str = "") -> None:
+    text = read_text(p["taxonomy"]) if p["taxonomy"].exists() else TAXONOMY_HEADER
+    if "## 类型" not in text:
+        text = text.rstrip("\n") + "\n\n## 类型\n"
+    entry = "- %s" % name
+    if desc.strip():
+        entry += ": " + desc.strip()
+    write_text_atomic(p["taxonomy"], _insert_into_section(text, "类型", entry))
+
+
+def repair_taxonomy(p: Dict[str, Path]) -> List[str]:
+    """把误入 `## 类型` 段的 key 行搬回 `## 主题键` 段，返回搬回的行。"""
+    if not p["taxonomy"].exists():
+        return []
+    lines = read_text(p["taxonomy"]).splitlines()
+    moved: List[str] = []
+    kept: List[str] = []
+    in_types = False
+    for line in lines:
+        s = line.strip()
+        if s.startswith("## "):
+            in_types = s[3:].strip() == "类型"
+            kept.append(line)
+            continue
+        if in_types and s.startswith("- "):
+            token = s[2:].strip()
+            name = token.split(":", 1)[0].strip().split()[0].strip()
+            if "/" in name or "自动新增" in token:
+                moved.append(line)
+                continue
+        kept.append(line)
+    if not moved:
+        return []
+    text = "\n".join(kept)
+    for line in moved:
+        text = _insert_into_section(text, "主题键", line)
+    write_text_atomic(p["taxonomy"], text)
+    return moved
 
 
 def _edit_distance(a: str, b: str) -> int:
@@ -665,6 +774,11 @@ def _legacy_search(p: Dict[str, Path], needle: str, limit: int, project: Optiona
 
 def cmd_search(args) -> None:
     p = layout(resolve_root(args.root))
+    if args.type:
+        types = available_types(p)
+        if args.type not in types:
+            die(2, "type 必须是默认类型 %s 或库自定义类型（taxonomy.md 的 ## 类型 段），收到 %r"
+                % (types, args.type))
     index = load_index(p)
     check_consistency(p, index, getattr(args, "strict", False))
     results = []
@@ -831,10 +945,9 @@ def cmd_upsert(args) -> None:
     if raw.startswith("\ufeff"):
         die(5, "草稿带 UTF-8 BOM，请保存为 UTF-8 无 BOM 后重试")
     meta, body = split_front(raw)
-    validate_meta(meta)
-    warn_body(body, str(meta["type"]))
-
     p = layout(resolve_root(args.root))
+    validate_meta(meta, available_types(p))
+    warn_body(body, str(meta["type"]))
     with Lock(p["lock"]):
         index = load_index(p)
         taxonomy = read_taxonomy(p)
@@ -921,6 +1034,11 @@ def cmd_upsert(args) -> None:
 # ---------------------------------------------------------------- keys / stats / compact / index
 
 def cmd_new(args) -> None:
+    p = layout(resolve_root(args.root))
+    types = available_types(p)
+    if args.type not in types:
+        die(5, "type 必须是默认类型 %s 或库自定义类型（taxonomy.md 的 ## 类型 段），收到 %r"
+            % (types, args.type))
     meta = {
         "title": "<一句话标题>",
         "project": "<项目>",
@@ -934,7 +1052,10 @@ def cmd_new(args) -> None:
         "pitfall": "## 症状\n\n## 根因\n\n## 解法\n\n## 错误判断（已否决）\n\n## 验证\n",
         "decision": "## 背景\n\n## 选项\n\n## 决定\n\n## 理由\n\n## 影响\n",
         "command": "## 场景\n\n## 命令\n\n## 前置条件\n\n## 验证\n",
-    }[args.type]
+        "progress": "## 当前进度\n\n## 已完成\n\n## 进行中\n\n## 下一步\n\n## 阻塞\n",
+        "preference": "## 偏好\n\n## 原因\n\n## 适用场景\n",
+        "note": "## 场景\n\n## 内容\n\n## 验证\n",
+    }.get(args.type, "## 场景\n\n## 内容\n\n## 验证\n")
     text = dump_front(meta) + "\n" + body
     if args.out:
         write_text_atomic(Path(args.out), text)
@@ -1162,6 +1283,42 @@ def cmd_export(args) -> None:
     print(json.dumps({"out": str(out), "entries": len(rows), "projects": len(by_project)}, ensure_ascii=False))
 
 
+def cmd_types(args) -> None:
+    p = layout(resolve_root(args.root))
+    if args.add:
+        name = args.add.strip()
+        if not TYPE_NAME_RE.match(name):
+            die(2, "类型名只能用英文小写字母/数字/下划线/连字符，且以字母开头，如 team-note")
+        if name in DEFAULT_TYPES:
+            die(2, "默认类型已存在: %s" % name)
+        append_type(p, name, args.desc or "")
+        if args.json:
+            print(json.dumps({"types": available_types(p), "added": name}, ensure_ascii=False))
+        else:
+            print("已添加类型: %s" % name)
+        return
+    if getattr(args, "repair", False):
+        moved = repair_taxonomy(p)
+        if args.json:
+            print(json.dumps({"moved": moved, "types": available_types(p)}, ensure_ascii=False))
+        elif moved:
+            for line in moved:
+                print("已搬回主题键: %s" % line)
+        else:
+            print("无需修复")
+        return
+    types = available_types(p)
+    if args.json:
+        print(json.dumps({
+            "default": list(DEFAULT_TYPES),
+            "custom": read_custom_types(p),
+            "types": types,
+        }, ensure_ascii=False))
+    else:
+        for t in types:
+            print(t)
+
+
 # ---------------------------------------------------------------- remote
 
 def remote_request(server: str, token: str, method: str, path: str, payload=None):
@@ -1179,6 +1336,9 @@ def remote_request(server: str, token: str, method: str, path: str, payload=None
         body = exc.read().decode("utf-8", "replace")
         if exc.code == 409:
             die(7, "服务端索引不一致: %s" % body[:300])
+        if exc.code == 400 and "type 必须是" in body:
+            # 服务端 400 里 type 非法属于参数错误，与本地 exit 2 对齐
+            die(2, "type 非法: %s" % body[:300])
         die(5, "服务端 %s: %s" % (exc.code, body[:300]))
     except (urllib.error.URLError, OSError) as exc:
         die(6, "连不上共享库服务端 %s: %s" % (server, exc))
@@ -1245,6 +1405,15 @@ def remote_dispatch(remote: Tuple[str, str], args) -> int:
             q["strict"] = "1"
         data = remote_request(server, token, "GET", "/stats" + ("?" + urlencode(q) if q else ""))
         print(json.dumps(data, ensure_ascii=False, indent=2))
+    elif args.command == "types":
+        if getattr(args, "add", None) or getattr(args, "repair", False):
+            die(2, "远程模式不支持添加/修复类型；请在服务端库根执行 kb.py types --add / --repair")
+        data = remote_request(server, token, "GET", "/types")
+        if getattr(args, "json", False):
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            for name in data.get("types", []):
+                print(name)
     else:
         die(2, "远程模式不支持命令: %s" % args.command)
     return 0
@@ -1297,6 +1466,7 @@ def cmd_disconnect(args) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kb.py", description="shared-memory 共享经验库工具")
+    parser.add_argument("--version", action="version", version="kb.py %s" % VERSION)
     parser.add_argument("--root", help="库根目录 (默认 SHARED_MEMORY_ROOT 或平台默认)；显式传入时强制本地库")
     parser.add_argument("--local", action="store_true", help="强制本地库，忽略 connect 保存的远程配置")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1309,7 +1479,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_init)
 
     s = sub.add_parser("new", help="生成空白草稿")
-    s.add_argument("--type", choices=TYPES, default="pitfall")
+    s.add_argument("--type", default="pitfall", help="类型：默认 %s 或库自定义类型" % ", ".join(DEFAULT_TYPES))
     s.add_argument("--agent", default=os.environ.get("SHARED_MEMORY_AGENT", "unknown"))
     s.add_argument("--out")
     s.set_defaults(func=cmd_new)
@@ -1328,7 +1498,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--tags")
     s.add_argument("--key")
     s.add_argument("--text")
-    s.add_argument("--type", choices=TYPES)
+    s.add_argument("--type", help="类型：默认类型或库自定义类型（taxonomy.md 的 ## 类型 段）")
     s.add_argument("--legacy", action="store_true", help="额外 grep 旧项目文档")
     s.add_argument("--include-archived", action="store_true", help="同时返回 superseded 条目")
     s.add_argument("--strict", action="store_true", help="索引与 entries 不一致时以退出码 7 失败")
@@ -1350,6 +1520,13 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("keys", help="列出主题词表")
     s.add_argument("--usage", action="store_true")
     s.set_defaults(func=cmd_keys)
+
+    s = sub.add_parser("types", help="列出/添加类型（默认 + 库自定义）")
+    s.add_argument("--add", help="添加自定义类型，如 team-note")
+    s.add_argument("--desc", help="类型描述（可选）")
+    s.add_argument("--repair", action="store_true", help="把误入 ## 类型 段的 key 搬回 ## 主题键")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_types)
 
     s = sub.add_parser("stats", help="库统计")
     s.add_argument("--strict", action="store_true", help="索引与 entries 不一致时以退出码 7 失败")
@@ -1391,7 +1568,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         explicit_local = bool(getattr(args, "local", False)) or bool(getattr(args, "root", None))
         if not explicit_local:
             remote = remote_config()
-            if remote and args.command in ("search", "get", "upsert", "keys", "stats"):
+            if remote and args.command in ("search", "get", "upsert", "keys", "stats", "types"):
                 return remote_dispatch(remote, args)
         args.func(args)
     except KbError as exc:

@@ -8,7 +8,7 @@
  *   Settings — library root, team server (connect / disconnect), and a
  *              one-click wiki export.
  *
- * Data comes from the Host half's /dsh-kb/* routes. React comes from the
+ * Data comes from the Host half's authenticated /api/dsh-kb/* routes. React comes from the
  * browser module table; styling uses `--dsw-alias-*` theme tokens only.
  */
 
@@ -23,8 +23,8 @@ window.__ModuleLoader__.load({
 
     const zh = {
       nav: '记忆',
-      title: '共享经验库',
-      subtitle: '本机多 agent 共享，或连接远程团队服务端',
+      title: '共享记忆',
+      subtitle: '轻量级 · 跨 agent · 跨机器（本机共享或团队 HTTP 服务端）',
       refresh: '刷新',
       refreshing: '刷新中…',
       loading: '正在读取共享经验库…',
@@ -79,8 +79,8 @@ window.__ModuleLoader__.load({
 
     const en = {
       nav: 'Memory',
-      title: 'Shared experience library',
-      subtitle: 'Local multi-agent sharing, or a remote team server',
+      title: 'Shared memory',
+      subtitle: 'Lightweight · cross-agent · cross-machine (local or a team HTTP server)',
       refresh: 'Refresh',
       refreshing: 'Refreshing…',
       loading: 'Reading the shared experience library…',
@@ -255,7 +255,7 @@ window.__ModuleLoader__.load({
 
       const loadState = React.useCallback(async () => {
         try {
-          const data = await api('/dsh-kb/state')
+          const data = await api('/api/dsh-kb/state')
           setState(data)
           setUpdatedAt(new Date().toISOString())
           setError(null)
@@ -274,7 +274,7 @@ window.__ModuleLoader__.load({
         if (active.type) query.set('type', active.type)
         if (active.text) query.set('text', active.text)
         try {
-          const data = await api('/dsh-kb/list?' + query.toString())
+          const data = await api('/api/dsh-kb/list?' + query.toString())
           const list = Array.isArray(data.entries) ? data.entries : []
           setEntries(list)
           setTotal(typeof data.total === 'number' ? data.total : list.length)
@@ -307,7 +307,7 @@ window.__ModuleLoader__.load({
       const openDetail = async (entry) => {
         setDetail({ loading: true, entry })
         try {
-          const data = await api('/dsh-kb/entry?id=' + encodeURIComponent(entry.id))
+          const data = await api('/api/dsh-kb/entry?id=' + encodeURIComponent(entry.id))
           setDetail({ loading: false, entry, text: data.text, warning: data.warning })
         } catch (cause) {
           setDetail({ loading: false, entry, error: cause instanceof Error ? cause.message : String(cause) })
@@ -503,13 +503,13 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'dsh-kb-btn',
                   disabled: busy || rootInput.trim() === '',
-                  onClick: () => void runSetting(t('saveRoot'), () => jsonPost('/dsh-kb/config', { root: rootInput.trim() })),
+                  onClick: () => void runSetting(t('saveRoot'), () => jsonPost('/api/dsh-kb/config', { root: rootInput.trim() })),
                 }, t('saveRoot')),
                 h('button', {
                   type: 'button',
                   className: 'dsh-kb-btn2',
                   disabled: busy,
-                  onClick: () => void runSetting(t('clearRoot'), () => jsonPost('/dsh-kb/config', { root: '' })),
+                  onClick: () => void runSetting(t('clearRoot'), () => jsonPost('/api/dsh-kb/config', { root: '' })),
                 }, t('clearRoot')),
               ),
             ),
@@ -552,7 +552,7 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'dsh-kb-btn',
                   disabled: busy || serverInput.trim() === '' || tokenInput.trim() === '',
-                  onClick: () => void runSetting(t('connect'), () => jsonPost('/dsh-kb/connect', {
+                  onClick: () => void runSetting(t('connect'), () => jsonPost('/api/dsh-kb/connect', {
                     server: serverInput.trim(),
                     token: tokenInput.trim(),
                     readToken: readTokenInput.trim(),
@@ -562,7 +562,7 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'dsh-kb-btn2',
                   disabled: busy || mode !== 'remote',
-                  onClick: () => void runSetting(t('disconnect'), () => jsonPost('/dsh-kb/disconnect', {})),
+                  onClick: () => void runSetting(t('disconnect'), () => jsonPost('/api/dsh-kb/disconnect', {})),
                 }, t('disconnect')),
                 h('span', { className: 'dsh-kb-cardMeta' },
                   t('modeLabel'), ': ',
@@ -588,7 +588,7 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'dsh-kb-btn',
                   disabled: busy,
-                  onClick: () => void runSetting(t('exportDone'), () => jsonPost('/dsh-kb/export', { out: exportOut.trim() })),
+                  onClick: () => void runSetting(t('exportDone'), () => jsonPost('/api/dsh-kb/export', { out: exportOut.trim() })),
                 }, t('exportBtn')),
               ),
             ),

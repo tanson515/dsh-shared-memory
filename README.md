@@ -1,20 +1,22 @@
 # dsh-shared-memory
 
-跨 agent 共享经验库，DeepSeek Harness（DSH）插件。把 [shared-memory](https://github.com/tanson515/shared-memory) 技能的经验库接进 DSH，支持两种共享方式：
+跨 agent、跨机器的共享记忆，DeepSeek Harness（DSH）插件。把 shared-memory 技能的记忆库接进 DSH，支持两种共享方式：
 
-- **本机多 agent 共享**：同一台机器上的 DSH / Hermes / opencode / Claude Code 等 agent 共用一份本地库（`kb.py` 默认库，或插件配置的 `root`），写进去的经验所有 agent 都能查到。
-- **远程团队共享**：团队用 `kb_server.py` 起一个 HTTP 服务端，各 agent `connect` 后凭只读/写 token 共享同一份库；插件无需额外配置，`kb.py` 会自动走远程（配置了 `root` 则强制本地）。
+- **本机跨 agent 共享**：同一台机器上的 DSH / Hermes / opencode / Claude Code 等 agent 共用一份本地库（`kb.py` 默认库，或插件配置的 `root`）。
+- **跨机器团队共享**：团队用 `kb_server.py` 起一个 HTTP 服务端，各 agent `connect` 后凭只读/写 token 共享同一份库；插件无需额外配置，`kb.py` 会自动走远程（配置了 `root` 则强制本地）。
 
-## 功能
+## 特点
 
-- **三个工具**：`kb_search`（开工/遇错检索）、`kb_get`（取全文）、`kb_upsert`（写入或替换）
-- **开工提示**：系统提示常驻一句“开工先查、遇错查 pitfall、收尾写一条”
-- **设置 → 记忆**（三个 tab）：
-  - **概览**：共享模式、库大小、条目数、项目图谱、最近条目
-  - **浏览**：按项目 / 类型 / 关键词过滤，点开条目看全文
-  - **设置**：可视化配置本机库目录、连接 / 断开团队服务端、一键导出 wiki
+- **轻量**：纯 Markdown + git，无 embedding、无后台模型调用
+- **内容不限**：经验（pitfall / decision / command）、项目进度（progress）、用户偏好（preference）、笔记（note），以及按需自定义的类型
+- **工具化**：`kb_search` / `kb_get` / `kb_upsert` 三个工具 + 开工提示
+- **可视化管理**：设置 → 记忆 页面：库统计、项目图谱、条目浏览、团队库配置、一键导出 wiki；页面后端路由走 DSH 宿主认证的 `/api` 通道，仅 owner 会话可访问
 
-底层调用 shared-memory 技能自带的 `kb.py`（插件内嵌，纯 Node 子进程调用，无第三方依赖）。
+## 类型
+
+默认：`pitfall` / `decision` / `command` / `progress` / `preference` / `note`。
+
+自定义：库根 `taxonomy.md` 的 `## 类型` 段写 `- <name>: <描述>`，或 `kb.py types --add <name> --desc "<描述>"`。
 
 ## 安装
 
@@ -56,8 +58,9 @@ dsh plugin add dsh-shared-memory
 
 ## 前提
 
+- DSH `>= 0.2.3`（使用宿主认证的 Connection Fetch 路由）
 - 本机有 Python（`python` 或 `python3`）
-- 一个 shared-memory 经验库（用 shared-memory 技能的 `kb.py init --examples` 创建；团队库由服务端提供）
+- 一个 shared-memory 记忆库（用 shared-memory 技能的 `kb.py init --examples` 创建；团队库由服务端提供）
 
 ## 与 shared-memory 技能的关系
 

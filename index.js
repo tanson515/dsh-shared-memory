@@ -6,8 +6,10 @@
  *   kb_get     — read one full entry by id or key
  *   kb_upsert  — write or replace an entry from a frontmatter+markdown draft
  *
- * Also adds a short prompt section describing when to call them, and a
- * read-only `/dsh-kb/state` route consumed by the Settings → Memory page.
+ * Also adds a short prompt section describing when to call them, and the
+ * owner-authenticated `/api/dsh-kb/*` Fetch routes consumed by the Settings →
+ * Memory page. Routes live on DSH's authenticated `/api` channel so the Host
+ * Connection admits requests before they reach the plugin.
  *
  * Configuration (the `config` of the row inserted by cordis.patch.yml):
  *   root    — library root; omitted lets kb.py use its own default.
@@ -24,7 +26,7 @@ import { fileURLToPath } from 'node:url'
 
 export const name = 'dsh-shared-memory'
 
-export const inject = ['tools', 'systemPrompt', 'webServer']
+export const inject = ['tools', 'systemPrompt', 'connection']
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const KB = join(HERE, 'scripts', 'kb.py')
@@ -107,35 +109,23 @@ function shareMode(config) {
   return { mode: 'local', server: null }
 }
 
-function send(res, req, status, value) {
-  const body = JSON.stringify(value)
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'content-length': Buffer.byteLength(body),
-  })
-  res.end(req.method === 'HEAD' ? undefined : body)
-}
+const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024
 
-function readJson(req) {
-  return new Promise((resolve, reject) => {
-    let raw = ''
-    req.on('data', (chunk) => {
-      raw += chunk
-      if (raw.length > 2 * 1024 * 1024) {
-        reject(new Error('request body too large'))
-        req.destroy()
-      }
-    })
-    req.on('end', () => {
-      try {
-        resolve(raw.trim() === '' ? {} : JSON.parse(raw))
-      } catch {
-        reject(new Error('invalid JSON body'))
-      }
-    })
-    req.on('error', reject)
-  })
+async function readJsonBody(request) {
+  const length = Number(request.headers.get('content-length') || 0)
+  if (Number.isFinite(length) && length > MAX_JSON_BODY_BYTES) {
+    throw new Error('request body too large')
+  }
+  const raw = await request.text()
+  if (raw.length > MAX_JSON_BODY_BYTES) {
+    throw new Error('request body too large')
+  }
+  if (raw.trim() === '') return {}
+  try {
+    return JSON.parse(raw)
+  } catch {
+    throw new Error('invalid JSON body')
+  }
 }
 
 /** Merge keys into the shared-memory user config (root / server / token live there). */
@@ -152,21 +142,20 @@ function writeLibraryConfig(patch) {
   writeFileSync(path, JSON.stringify(cfg, null, 2) + '\n', 'utf8')
 }
 
-function jsonRoute(ctx, method, path, handler) {
+function jsonRoute(ctx, method, prefix, routePath, handler) {
   const allowed = method === 'GET' ? ['GET', 'HEAD'] : [method]
+  const path = `${prefix}/${routePath}`
   return ctx.effect(
     () =>
-      ctx.webServer.register({
-        kind: 'exact',
+      ctx.connection.fetch.register({
         path,
-        async handler(req, res) {
-          if (!allowed.includes(req.method)) {
-            res.writeHead(405, { allow: allowed.join(', ') })
-            res.end()
-            return
-          }
+        methods: allowed,
+        requestBody: 'buffered',
+        async fetch(request) {
           try {
-            send(res, req, 200, await handler(req))
+            return Response.json(await handler(request), {
+              headers: { 'cache-control': 'no-store' },
+            })
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
             try {
@@ -174,7 +163,10 @@ function jsonRoute(ctx, method, path, handler) {
             } catch {
               // logging must never break the response
             }
-            send(res, req, 400, { error: 'request-failed', message })
+            return Response.json(
+              { error: 'request-failed', message },
+              { status: 400, headers: { 'cache-control': 'no-store' } },
+            )
           }
         },
       }),
@@ -208,7 +200,10 @@ export function apply(ctx, config = {}) {
             text: { type: 'string', description: 'Keywords searched across title, key, tags and body.' },
             tags: { type: 'string', description: 'Comma-separated tags; OR semantics.' },
             key: { type: 'string', description: 'Exact topic key.' },
-            type: { type: 'string', enum: ['pitfall', 'decision', 'command'] },
+            type: {
+              type: 'string',
+              description: 'Default type (pitfall / decision / command / progress / preference / note) or a library-defined type from taxonomy.md.',
+            },
             limit: { type: 'number', description: 'Maximum rows to return (default 10, minimum 1).' },
           },
         },
@@ -277,7 +272,7 @@ export function apply(ctx, config = {}) {
       ctx.tools.register({
         name: 'kb_upsert',
         description:
-          'Write or replace a shared-experience entry from a draft: frontmatter (title, project, type, key, tags, verified_at, verified_by) followed by a markdown body. The same project+key replaces the previous active entry (unless no_replace). Returns the new id and the replaced ids.',
+          'Write or replace a shared-memory entry from a draft: frontmatter (title, project, type, key, tags, verified_at, verified_by) followed by a markdown body. type may be a default type (pitfall / decision / command / progress / preference / note) or a library-defined type from taxonomy.md. The same project+key replaces the previous active entry (unless no_replace). Returns the new id and the replaced ids.',
         parameters: {
           type: 'object',
           additionalProperties: false,
@@ -328,10 +323,12 @@ export function apply(ctx, config = {}) {
     'dsh-shared-memory: prompt section',
   )
 
-  jsonRoute(ctx, 'GET', '/dsh-kb/state', async () => await getState(config))
+  const api = '/api/dsh-kb'
 
-  jsonRoute(ctx, 'GET', '/dsh-kb/list', async (req) => {
-    const query = new URL(req.url, 'http://dsh.local').searchParams
+  jsonRoute(ctx, 'GET', api, 'state', async () => await getState(config))
+
+  jsonRoute(ctx, 'GET', api, 'list', async (request) => {
+    const query = new URL(request.url).searchParams
     const cli = ['search', '--json', '--limit', String(clampLimit(Number(query.get('limit') || 500)))]
     if (query.get('project')) cli.push('--project', query.get('project'))
     if (query.get('type')) cli.push('--type', query.get('type'))
@@ -341,8 +338,8 @@ export function apply(ctx, config = {}) {
     return await runKbJson(config, cli)
   })
 
-  jsonRoute(ctx, 'GET', '/dsh-kb/entry', async (req) => {
-    const query = new URL(req.url, 'http://dsh.local').searchParams
+  jsonRoute(ctx, 'GET', api, 'entry', async (request) => {
+    const query = new URL(request.url).searchParams
     const id = query.get('id')
     const key = query.get('key')
     if (!id && !key) throw new Error('id or key required')
@@ -353,8 +350,8 @@ export function apply(ctx, config = {}) {
     return { id, key, text: stdout.trim(), warning: stderr.trim() || null }
   })
 
-  jsonRoute(ctx, 'POST', '/dsh-kb/config', async (req) => {
-    const body = await readJson(req)
+  jsonRoute(ctx, 'POST', api, 'config', async (request) => {
+    const body = await readJsonBody(request)
     const root = typeof body.root === 'string' ? body.root.trim() : ''
     if (root === '') {
       // 清空显式 root → 回到 kb.py 默认库（或已连接的团队库）
@@ -375,8 +372,8 @@ export function apply(ctx, config = {}) {
     return { root: stats.root ?? root, stats }
   })
 
-  jsonRoute(ctx, 'POST', '/dsh-kb/connect', async (req) => {
-    const body = await readJson(req)
+  jsonRoute(ctx, 'POST', api, 'connect', async (request) => {
+    const body = await readJsonBody(request)
     const server = typeof body.server === 'string' ? body.server.trim() : ''
     const token = typeof body.token === 'string' ? body.token.trim() : ''
     if (server === '' || token === '') throw new Error('server and token required')
@@ -388,13 +385,13 @@ export function apply(ctx, config = {}) {
     return JSON.parse(stdout)
   })
 
-  jsonRoute(ctx, 'POST', '/dsh-kb/disconnect', async () => {
+  jsonRoute(ctx, 'POST', api, 'disconnect', async () => {
     const { stdout } = await runKb(config, ['disconnect'])
     return JSON.parse(stdout)
   })
 
-  jsonRoute(ctx, 'POST', '/dsh-kb/export', async (req) => {
-    const body = await readJson(req)
+  jsonRoute(ctx, 'POST', api, 'export', async (request) => {
+    const body = await readJsonBody(request)
     const out = typeof body.out === 'string' && body.out.trim() !== ''
       ? body.out.trim()
       : join(tmpdir(), 'dsh-kb-export-' + Date.now())

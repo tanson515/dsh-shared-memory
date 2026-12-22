@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Shared experience library",
-    "description": "One shared experience library for multiple agents on this machine, or a remote team server over HTTP; read and write it with kb_search / kb_get / kb_upsert, and check status in Settings → Memory."
+    "title": "Shared memory",
+    "description": "Shared memory across agents and machines: one lightweight store for multiple agents on this machine, or a remote team server over HTTP; read and write it with kb_search / kb_get / kb_upsert."
   }
 }
