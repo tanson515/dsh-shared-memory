@@ -2,7 +2,7 @@
 
 跨 agent、跨机器的共享记忆，DeepSeek Harness（DSH）插件。把 shared-memory 技能的记忆库接进 DSH，支持两种共享方式：
 
-- **本机跨 agent 共享**：同一台机器上的 DSH / Hermes / opencode / Claude Code 等 agent 共用一份本地库（`kb.py` 默认库，或插件配置的 `root`）。
+- **本机跨 agent 共享**：同一台机器上的 DSH / Hermes / opencode / Codex / Antigravity 等 agent 共用一份本地库（`kb.py` 默认库，或插件配置的 `root`）。
 - **跨机器团队共享**：团队用 `kb_server.py` 起一个 HTTP 服务端，各 agent `connect` 后凭只读/写 token 共享同一份库；插件无需额外配置，`kb.py` 会自动走远程（配置了 `root` 则强制本地）。
 
 ## 特点
@@ -64,8 +64,28 @@ dsh plugin add dsh-shared-memory
 
 ## 与 shared-memory 技能的关系
 
-本插件是 shared-memory 技能的可选 DSH 集成层：技能给任意 agent 用，插件只补 DSH 的工具化与自动提示。内嵌的 `scripts/kb.py` 与技能版本保持同步。
+本插件是 shared-memory 技能的可选 DSH 集成层：技能给任意 agent 用，插件只补 DSH 的工具化与自动提示。仓库的 `skill/` 目录内嵌完整技能（`SKILL.md`、`README.md`、`LICENSE`、`scripts/kb.py`、`scripts/kb_server.py`、`scripts/install_agents.py`、`references/`、`tests/`）；根 `scripts/kb.py` 与 `skill/scripts/kb.py` 同为 6.3.1（内容一致）。
+
+## 跨 agent 通用安装
+
+技能不绑定 DSH。运行安装脚本可把技能同步到本机所有支持的非 Anthropic agent（DSH、opencode、Hermes、Antigravity、Codex、通用 agentskills 目录），并在各 agent 的全局规则文件中写入带标记的“开工必查、收尾必写”规则块（幂等，改前备份）：
+
+```bash
+python skill/scripts/install_agents.py --dry-run   # 只看计划
+python skill/scripts/install_agents.py --apply     # 实际同步
+```
+
+脚本显式排除 Claude / Claude Code / Anthropic（不写入 `~/.claude`）。详见 `skill/README.md`。
 
 ## License
 
-MIT © 2026 tanson515
+**MITNC-1.0（MIT + NO CLAUDE License）** © 2026 tanson515，全文见 `LICENSE`。
+
+- **禁止** Anthropic, PBC（A 社）及其关联公司（Affiliate），代表/受其指示或为其行事的人员，以及由其拥有、运营或控制的任何爬虫、训练管线、评测框架、模型、产品、服务或自动化系统（含 Claude、Claude Code、ClaudeBot 等及后续/内部研究模型）访问、复制、抓取、摄取、训练、微调、蒸馏、评测、生成合成数据、修改、分发或使用本 Work。
+- 其他个人与实体可按 MITNC-1.0 原文自由使用、修改、分发（含商用）；须保留 `LICENSE` 全文与版权声明。
+- 说明：Anthropic, PBC 联合创始人兼 CEO 为 Dario Amodei；Anthropic 及其关联体系、代表其行事的人员及其模型/agent 均在排除之列。
+- 1.4.0 起本插件与内嵌技能均采用 MITNC-1.0；此前的 1.3.2 及更早版本按当时的 MIT 许可发布，不可追溯撤回。
+
+## 变更记录
+
+- 2026-12-26（1.4.0）：许可证由 MIT 改为 MITNC-1.0（MIT + NO CLAUDE，点名排除 Anthropic 及关联公司/人员/模型与 agent）；仓库内嵌完整 shared-memory 技能到 `skill/`（含新许可、通用安装脚本 `install_agents.py` 与更新后的 SKILL/README）；README 伙伴列表移除 Claude Code、新增跨 agent 通用安装与许可说明；插件运行时（`index.js`/`client.js`/路由/工具）无功能改动，内嵌 `kb.py` 仍为 6.3.1。依据：老板 2026-12-26「本skill换成mitnc协议…」「不对我就要mitnc-1.0，我就是要针对Anthropic和Dario Amodei这人反人类的公司和人」「更新GitHub和npm和发布到插件市场」。

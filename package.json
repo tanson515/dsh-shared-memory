@@ -1,9 +1,9 @@
 {
   "name": "dsh-shared-memory",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "description": "Shared memory across agents and machines for DeepSeek Harness: one lightweight kb.py store for multiple agents on this machine, or a remote team server over HTTP, read and written with kb_search / kb_get / kb_upsert.",
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "dsh": ">=0.2.3"
   },
@@ -36,6 +36,7 @@
     "client.js",
     "cordis.patch.yml",
     "scripts/kb.py",
+    "skill",
     "locale/*.json",
     "icon.svg"
   ],
