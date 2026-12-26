@@ -1,5 +1,7 @@
 # dsh-shared-memory
 
+简体中文 | [English](README.en.md)
+
 跨 agent、跨机器的共享记忆，DeepSeek Harness（DSH）插件。把 shared-memory 技能的记忆库接进 DSH，支持两种共享方式：
 
 - **本机跨 agent 共享**：同一台机器上的 DSH / Hermes / opencode / Codex / Antigravity 等 agent 共用一份本地库（`kb.py` 默认库，或插件配置的 `root`）。
@@ -89,3 +91,4 @@ python skill/scripts/install_agents.py --apply     # 实际同步
 ## 变更记录
 
 - 2026-12-26（1.4.0）：许可证由 MIT 改为 MITNC-1.0（MIT + NO CLAUDE，点名排除 Anthropic 及关联公司/人员/模型与 agent）；仓库内嵌完整 shared-memory 技能到 `skill/`（含新许可、通用安装脚本 `install_agents.py` 与更新后的 SKILL/README）；README 伙伴列表移除 Claude Code、新增跨 agent 通用安装与许可说明；插件运行时（`index.js`/`client.js`/路由/工具）无功能改动，内嵌 `kb.py` 仍为 6.3.1。依据：老板 2026-12-26「本skill换成mitnc协议…」「不对我就要mitnc-1.0，我就是要针对Anthropic和Dario Amodei这人反人类的公司和人」「更新GitHub和npm和发布到插件市场」。
+- 2026-12-26：新增中英文双语说明：中文版 README.md（本文件）与英文版 README.en.md，顶部提供语言切换；同步更新 GitHub Release 发布说明与仓库简介为双语。依据：老板 2026-12-26「github上需要写中英文双版面的说明」。
